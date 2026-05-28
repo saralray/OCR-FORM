@@ -1,0 +1,10 @@
+.git
+.gitignore
+.env
+data/
+inbox/*
+processed/*
+__pycache__/
+*.pyc
+.venv/
+README.md

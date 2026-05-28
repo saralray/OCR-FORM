@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>OCR Expiry Monitor</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --valid: #22c55e;
+    --warn: #eab308;
+    --expired: #ef4444;
+    --unknown: #94a3b8;
+    --error: #b91c1c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+  }
+  header {
+    padding: 24px 32px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+  header .stats { display: flex; gap: 18px; color: var(--muted); font-size: 13px; }
+  header .stats b { color: var(--text); }
+  main { padding: 24px 32px; max-width: 1200px; margin: 0 auto; }
+  .drop {
+    position: relative; display: block;
+    border: 1.5px dashed var(--border); border-radius: 12px;
+    padding: 18px 22px; margin-bottom: 24px;
+    cursor: pointer; background: var(--panel);
+    transition: border-color 0.18s, background 0.18s;
+  }
+  .drop:hover { border-color: var(--accent); background: rgba(56,189,248,0.04); }
+  .drop.drag {
+    border-color: var(--accent); border-style: solid;
+    background: rgba(56,189,248,0.08);
+  }
+  /* Visually hidden but still focusable & label-clickable */
+  .drop input {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0;
+  }
+  .drop-row {
+    display: flex; align-items: center; gap: 14px;
+  }
+  .drop-icon {
+    width: 36px; height: 36px; flex-shrink: 0;
+    color: var(--muted); transition: color 0.18s;
+  }
+  .drop:hover .drop-icon, .drop.drag .drop-icon { color: var(--accent); }
+  .drop-text { flex: 1; min-width: 0; }
+  .drop-title {
+    font-size: 14px; font-weight: 500; color: var(--text); line-height: 1.4;
+  }
+  .drop-cta {
+    color: var(--accent); text-decoration: underline; text-underline-offset: 3px;
+  }
+  .drop-sub {
+    font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.4;
+  }
+  .drop-sub code {
+    background: rgba(148,163,184,0.14); padding: 1px 5px; border-radius: 3px;
+    font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .drop.uploading { cursor: progress; border-color: var(--accent); border-style: solid; }
+  .drop.uploading .drop-row { opacity: 0.2; }
+  .drop-progress {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    font-size: 13px; color: var(--text); font-weight: 500;
+    pointer-events: none;
+  }
+  .spinner {
+    width: 16px; height: 16px;
+    border: 2px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.75s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  table { width: 100%; border-collapse: collapse; background: var(--panel); border-radius: 12px; overflow: hidden; }
+  th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--border); font-size: 14px; }
+  th { background: #172033; color: var(--muted); font-weight: 500; text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: #243149; }
+  .badge {
+    display: inline-block; padding: 3px 10px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; text-transform: uppercase;
+  }
+  .badge.valid { background: rgba(34,197,94,0.15); color: var(--valid); }
+  .badge.expiring_soon { background: rgba(234,179,8,0.15); color: var(--warn); }
+  .badge.expired { background: rgba(239,68,68,0.15); color: var(--expired); }
+  .badge.unknown { background: rgba(148,163,184,0.15); color: var(--unknown); }
+  .badge.error { background: rgba(185,28,28,0.2); color: #fca5a5; }
+  .cat {
+    display: inline-block; padding: 3px 10px; border-radius: 6px;
+    background: rgba(56,189,248,0.12); color: var(--accent);
+    font-size: 12px; font-weight: 500;
+  }
+  td.actions { white-space: nowrap; text-align: right; }
+  .iconbtn {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 28px; height: 28px; margin-left: 4px;
+    background: transparent; border: 1px solid var(--border);
+    border-radius: 6px; color: var(--text); cursor: pointer;
+    font-size: 14px; text-decoration: none; transition: all 0.12s;
+    font-weight: 600; padding: 0;
+  }
+  .iconbtn:hover { background: var(--border); }
+  .iconbtn.danger:hover { background: rgba(239,68,68,0.18); color: var(--expired); border-color: var(--expired); }
+  .muted { color: var(--muted); }
+  button {
+    background: var(--accent); color: #0f172a; border: 0; padding: 8px 14px;
+    border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 13px;
+  }
+  button:hover { filter: brightness(1.1); }
+  .toast {
+    position: fixed; bottom: 24px; right: 24px; background: var(--panel);
+    border: 1px solid var(--border); padding: 12px 18px; border-radius: 8px;
+    transform: translateY(100px); transition: transform 0.2s; max-width: 360px;
+  }
+  .toast.show { transform: translateY(0); }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>📄 OCR Expiry Monitor</h1>
+  <div class="stats" id="stats"></div>
+</header>
+<main>
+  <label class="drop" id="drop">
+    <input type="file" id="file" multiple accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp" />
+    <div class="drop-row">
+      <svg class="drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M7 16a4 4 0 0 1-.88-7.9 5 5 0 0 1 9.58-1.62A4.5 4.5 0 0 1 19 16"/>
+        <polyline points="8 12 12 8 16 12"/>
+        <line x1="12" y1="8" x2="12" y2="20"/>
+      </svg>
+      <div class="drop-text">
+        <div class="drop-title">Drop files here, or <span class="drop-cta">browse</span></div>
+        <div class="drop-sub">PDF · PNG · JPG · TIFF · BMP · WEBP &nbsp;·&nbsp; files in <code>inbox/</code> are auto-processed</div>
+      </div>
+    </div>
+    <div class="drop-progress" id="dropProgress" hidden>
+      <div class="spinner"></div>
+      <span id="progressText">Uploading…</span>
+    </div>
+  </label>
+
+  <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+    <h2 style="margin:0; font-size:16px;">Recent documents</h2>
+    <button onclick="refresh()">Refresh</button>
+  </div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>#</th><th>Category</th><th>File (renamed)</th><th>Source</th>
+        <th>Issue date</th><th>Expiry date</th><th>Status</th><th>Scanned</th><th></th>
+      </tr>
+    </thead>
+    <tbody id="rows"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody>
+  </table>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('file');
+const dropProgress = document.getElementById('dropProgress');
+const progressText = document.getElementById('progressText');
+const rows = document.getElementById('rows');
+const stats = document.getElementById('stats');
+const toast = document.getElementById('toast');
+
+const ACCEPTED = ['.pdf','.png','.jpg','.jpeg','.tif','.tiff','.bmp','.webp'];
+const isAccepted = f => ACCEPTED.some(ext => f.name.toLowerCase().endsWith(ext));
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 3500);
+}
+
+function fmtDate(s) { return s || '—'; }
+function fmtScan(s) {
+  if (!s) return '—';
+  const d = new Date(s + 'Z');
+  return d.toLocaleString();
+}
+
+async function refresh() {
+  let docs;
+  try {
+    const res = await fetch('/api/documents');
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+    docs = await res.json();
+  } catch (e) {
+    console.error('refresh failed:', e);
+    rows.innerHTML = `<tr><td colspan="9" class="empty">⚠ Could not reach the API (${e.message}). Retrying every 10s…</td></tr>`;
+    return;
+  }
+  renderStats(docs);
+  if (!docs.length) {
+    rows.innerHTML = '<tr><td colspan="9" class="empty">No documents yet — drop a file above to scan one.</td></tr>';
+    return;
+  }
+  rows.innerHTML = docs.map(d => `
+    <tr>
+      <td class="muted">${d.id}</td>
+      <td><span class="cat">${d.category || 'Unknown'}</span></td>
+      <td title="original: ${d.original_filename || ''}">${d.filename}</td>
+      <td class="muted">${d.source}</td>
+      <td>${fmtDate(d.issue_date)}</td>
+      <td>${fmtDate(d.expiry_date)}</td>
+      <td><span class="badge ${d.status}">${d.status.replace('_',' ')}</span>${d.error ? ' <span class="muted" title="'+d.error.replace(/"/g,'&quot;')+'">⚠</span>' : ''}</td>
+      <td class="muted">${fmtScan(d.created_at)}</td>
+      <td class="actions">
+        <a class="iconbtn" href="/api/documents/${d.id}/download" title="Download" download>⬇</a>
+        <button class="iconbtn danger" onclick="del(${d.id}, '${(d.filename||'').replace(/'/g,"\\'")}')" title="Delete">✕</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function del(id, name) {
+  if (!confirm(`Delete "${name}"? This removes the file from disk and the dashboard row.`)) return;
+  try {
+    const res = await fetch('/api/documents/' + id, { method: 'DELETE' });
+    if (!res.ok) throw new Error(await res.text());
+    showToast(`✓ Deleted ${name}`);
+    refresh();
+  } catch (e) {
+    showToast(`✗ Delete failed: ${e.message}`);
+  }
+}
+
+function renderStats(docs) {
+  const counts = { valid: 0, expiring_soon: 0, expired: 0, unknown: 0, error: 0 };
+  docs.forEach(d => counts[d.status] = (counts[d.status]||0)+1);
+  stats.innerHTML = `
+    <span>Total <b>${docs.length}</b></span>
+    <span style="color:var(--valid)">Valid <b>${counts.valid}</b></span>
+    <span style="color:var(--warn)">Expiring soon <b>${counts.expiring_soon}</b></span>
+    <span style="color:var(--expired)">Expired <b>${counts.expired}</b></span>
+  `;
+}
+
+async function uploadOne(file) {
+  const fd = new FormData();
+  fd.append('file', file);
+  try {
+    const res = await fetch('/api/scan', { method: 'POST', body: fd });
+    if (!res.ok) throw new Error(await res.text());
+    const r = await res.json();
+    showToast(`✓ ${r.filename} — ${r.status.replace('_',' ')}`);
+    return true;
+  } catch (e) {
+    showToast(`✗ ${file.name}: ${e.message}`);
+    return false;
+  }
+}
+
+async function uploadFiles(fileList) {
+  const files = [...fileList];
+  const valid = files.filter(isAccepted);
+  const skipped = files.length - valid.length;
+  if (!valid.length) {
+    showToast(`✗ Unsupported file type. Accepted: ${ACCEPTED.join(', ')}`);
+    return;
+  }
+  drop.classList.add('uploading');
+  dropProgress.hidden = false;
+  let i = 0;
+  for (const f of valid) {
+    i++;
+    progressText.textContent = valid.length > 1
+      ? `Scanning ${i} / ${valid.length} — ${f.name}`
+      : `Scanning ${f.name}…`;
+    await uploadOne(f);
+    refresh();  // refresh between files so the table updates incrementally
+  }
+  drop.classList.remove('uploading');
+  dropProgress.hidden = true;
+  if (skipped) showToast(`Skipped ${skipped} unsupported file(s)`);
+}
+
+// Prevent the browser from opening files dropped outside the zone.
+['dragover','drop'].forEach(t =>
+  document.addEventListener(t, e => e.preventDefault())
+);
+
+// Counter-based drag tracking so hovering over child elements doesn't flicker.
+let dragDepth = 0;
+drop.addEventListener('dragenter', e => {
+  e.preventDefault();
+  if (drop.classList.contains('uploading')) return;
+  dragDepth++;
+  drop.classList.add('drag');
+});
+drop.addEventListener('dragover', e => e.preventDefault());
+drop.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) drop.classList.remove('drag');
+});
+drop.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  drop.classList.remove('drag');
+  if (drop.classList.contains('uploading')) return;
+  if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+});
+
+fileInput.addEventListener('change', e => {
+  if (e.target.files.length) uploadFiles(e.target.files);
+  fileInput.value = '';
+});
+
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

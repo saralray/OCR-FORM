@@ -1,0 +1,68 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ocr-ollama
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    # Uncomment to expose the LLM API on the host:
+    # ports:
+    #   - "11434:11434"
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  # One-shot: pulls the model on first start so the app finds it ready.
+  ollama_init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: ollama:11434
+    volumes:
+      - ollama_data:/root/.ollama
+    entrypoint: ["sh", "-c"]
+    command: ["ollama pull ${OLLAMA_MODEL:-qwen2.5:3b}"]
+    restart: "no"
+
+  ocr:
+    build: .
+    container_name: ocr-expiry-monitor
+    restart: unless-stopped
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama_init:
+        condition: service_completed_successfully
+    ports:
+      - "8000:8000"
+    environment:
+      DISCORD_WEBHOOK_URL: ${DISCORD_WEBHOOK_URL:-}
+      EXPIRY_WARNING_DAYS: ${EXPIRY_WARNING_DAYS:-30}
+      TYPHOON_API_KEY: ${TYPHOON_API_KEY:-}
+      TYPHOON_MODEL: ${TYPHOON_MODEL:-typhoon-ocr}
+      TYPHOON_TASK_TYPE: ${TYPHOON_TASK_TYPE:-default}
+      TYPHOON_MAX_TOKENS: ${TYPHOON_MAX_TOKENS:-16384}
+      TYPHOON_TEMPERATURE: ${TYPHOON_TEMPERATURE:-0.1}
+      TYPHOON_TOP_P: ${TYPHOON_TOP_P:-0.6}
+      TYPHOON_REPETITION_PENALTY: ${TYPHOON_REPETITION_PENALTY:-1.2}
+      TYPHOON_PAGES: ${TYPHOON_PAGES:-}
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      OLLAMA_TIMEOUT_SEC: ${OLLAMA_TIMEOUT_SEC:-180}
+      OLLAMA_MAX_TEXT_CHARS: ${OLLAMA_MAX_TEXT_CHARS:-8000}
+      INBOX_DIR: /data/inbox
+      PROCESSED_DIR: /data/processed
+      DB_PATH: /data/ocr.db
+    volumes:
+      - ./inbox:/data/inbox
+      - ./processed:/data/processed
+      - ./data:/data
+    env_file:
+      - .env
+
+volumes:
+  ollama_data:
